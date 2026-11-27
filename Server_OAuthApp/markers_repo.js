@@ -129,91 +129,8 @@ export async function getMarkersByFilter(userIdToken, regionTokens, iconTokens, 
   return rows[0].ids;
 }
 
-export async function upsertMarker(m) {
-  const sql = `
-    WITH new_marker AS (
-      insert into markers (
-        id, name, description, icon_id, lat, lng, reg_id, under_ground, height,
-        color_r, color_g, color_b, is_collectible, uaid
-      )
-      values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)
-      on conflict (id) do update set
-        name = excluded.name,
-        description = excluded.description,
-        icon_id = excluded.icon_id,
-        lat = excluded.lat,
-        lng = excluded.lng,
-        reg_id = excluded.reg_id,
-        under_ground = excluded.under_ground,
-        height = excluded.height,
-        color_r = excluded.color_r,
-        color_g = excluded.color_g,
-        color_b = excluded.color_b,
-        is_collectible = excluded.is_collectible,
-        uaid = excluded.uaid,
-        updated_at = now()
-      returning *
-    ),
-    deleted_content AS (
-      DELETE FROM marker_content
-      WHERE marker_id = $1
-      RETURNING marker_id
-    ),
-    new_marker_content as (
-      insert into marker_content (
-        marker_id,
-        content_type,
-        content_id
-      )
-      select
-        $1,
-        content_entry.key,
-        content_item.value
-      from jsonb_each($15::jsonb) AS content_entry(key, value)
-      cross join lateral jsonb_array_elements_text(
-        content_entry.value
-      ) as content_item(value)
-      on conflict (marker_id, content_type, content_id)
-      do nothing
-      returning content_type, content_id
-    )
-    SELECT
-      nm.*,
-      COALESCE((
-          SELECT jsonb_object_agg(
-            grouped.content_type,
-            grouped.content_ids
-          )
-          FROM (
-            SELECT nmc.content_type, jsonb_agg(nmc.content_id ORDER BY nmc.content_id) AS content_ids
-            FROM new_marker_content nmc
-            GROUP BY nmc.content_type
-          ) grouped
-        ),
-        '{}'::jsonb
-      ) AS content
-    FROM new_marker nm;
-  `;
-
-  const params = [
-    m.id,
-    m.name,
-    m.description ?? null,
-    m.icon_id,
-    m.lat,
-    m.lng,
-    m.reg_id,
-    m.under_ground ?? false,
-    m.height ?? 0,
-    m.color_r ?? 255,
-    m.color_g ?? 255,
-    m.color_b ?? 255,
-    m.is_collectible,
-    m.uaid,
-    m.content
-  ];
-
-  const { rows } = await query(sql, params);
+export async function upsertMarker(marker) {
+  const { rows } = await upsertMarkersBatch([marker]);
   return rows[0];
 }
 
@@ -313,23 +230,11 @@ export async function upsertMarkersBatch(markers) {
         RETURNING *
       ),
 
-      deleted_content AS (
-        DELETE FROM marker_content mc
-        USING input_content input
-        WHERE mc.marker_id = input.marker_id
-        RETURNING mc.marker_id
-      ),
-
-      new_marker_content AS (
-        INSERT INTO marker_content (
-          marker_id,
-          content_type,
-          content_id
-        )
-        SELECT
+      desired_content AS (
+        SELECT DISTINCT
           input.marker_id,
-          content_entry.key,
-          content_item.value
+          content_entry.key AS content_type,
+          content_item.value AS content_id
         FROM input_content input
 
         CROSS JOIN LATERAL jsonb_each(
@@ -339,6 +244,32 @@ export async function upsertMarkersBatch(markers) {
         CROSS JOIN LATERAL jsonb_array_elements_text(
           content_entry.value
         ) AS content_item(value)
+      ),
+
+      deleted_content AS (
+        DELETE FROM marker_content mc
+        USING input_content input
+        WHERE mc.marker_id = input.marker_id
+          AND NOT EXISTS (
+            SELECT 1
+            FROM desired_content dc
+            WHERE dc.marker_id = mc.marker_id
+              AND dc.content_type = mc.content_type
+              AND dc.content_id = mc.content_id
+          )
+      ),
+
+      new_marker_content AS (
+        INSERT INTO marker_content (
+          marker_id,
+          content_type,
+          content_id
+        )
+        SELECT
+          marker_id,
+          content_type,
+          content_id
+        FROM desired_content
 
         ON CONFLICT (
           marker_id,
@@ -346,11 +277,6 @@ export async function upsertMarkersBatch(markers) {
           content_id
         )
         DO NOTHING
-
-        RETURNING
-          marker_id,
-          content_type,
-          content_id
       )
 
       SELECT
@@ -363,19 +289,18 @@ export async function upsertMarkersBatch(markers) {
             )
             FROM (
               SELECT
-                nmc.content_type,
+                dc.content_type,
                 jsonb_agg(
-                  nmc.content_id
-                  ORDER BY nmc.content_id
+                  dc.content_id
+                  ORDER BY dc.content_id
                 ) AS content_ids
-              FROM new_marker_content nmc
-              WHERE nmc.marker_id = nm.id
-              GROUP BY nmc.content_type
+              FROM desired_content dc
+              WHERE dc.marker_id = nm.id
+              GROUP BY dc.content_type
             ) grouped
           ),
           '{}'::jsonb
         ) AS content
-
       FROM new_marker nm;
     `;
 
