@@ -25,7 +25,7 @@ function senitizeMarkerContent(marker){
   if (content.runes?.[0] === undefined) {
     content.runesDropAll = []
   }
-  if (content.skillPoint?.[0]) {
+  if (!content.skillPoint?.[0]) {
     content.skillPoint = []
   }
   return marker
