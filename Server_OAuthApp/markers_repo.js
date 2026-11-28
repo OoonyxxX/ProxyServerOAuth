@@ -28,7 +28,7 @@ function senitizeMarkerContent(marker){
   if (content.skillPoint?.[0]) {
     content.skillPoint = []
   }
-  return content
+  return marker
 }
 
 export async function getAllMarkers(userId) {
