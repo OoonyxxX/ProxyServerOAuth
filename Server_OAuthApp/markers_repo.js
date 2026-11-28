@@ -16,6 +16,21 @@ function uniqueNonEmptyStrings(values) {
   return result;
 }
 
+function senitizeMarkerContent(marker){
+  const content = marker.content
+  if (content.cosmetics?.[0] === undefined) {
+    content.cosmeticsDropAll = []
+    content.cosmeticsDropProbability = []
+  }
+  if (content.runes?.[0] === undefined) {
+    content.runesDropAll = []
+  }
+  if (content.skillPoint?.[0]) {
+    content.skillPoint = []
+  }
+  return content
+}
+
 export async function getAllMarkers(userId) {
   const sql = `
     SELECT
@@ -165,7 +180,8 @@ export async function upsertMarkersBatch(markers) {
     const markerRows = [];
     const contentRows = [];
 
-    markers.forEach((m, i) => {
+    markers.forEach((marker, i) => {
+      const m = senitizeMarkerContent(marker)
       const base = i * paramsPerMarker;
 
       values.push(
