@@ -32,26 +32,26 @@ function isFiniteNumber(value) {
   return typeof value === "number" && Number.isFinite(value);
 }
 
-function isValidMarker(marker) {
-  if (!marker || typeof marker !== "object" || Array.isArray(marker)) return false;
-  if (!isNonEmptyString(marker.id, 128)) return false;
-  if (!isNonEmptyString(marker.name, 128)) return false;
-  if (!isNonEmptyString(marker.description, 128)) return false;
-  if (!isNonEmptyString(marker.icon_id, 128)) return false;
-  if (!isNonEmptyString(marker.reg_id, 128)) return false;
-  if (!isFiniteNumber(marker.lat) || marker.lat < 0 || marker.lat > 256) return false;
-  if (!isFiniteNumber(marker.lng) || marker.lng < 0 || marker.lng > 256) return false;
+function validateMarker(marker) {
+  if (!marker || typeof marker !== "object" || Array.isArray(marker)) return {ok: false, error: "Not object", id: marker?.id};
+  if (!isNonEmptyString(marker.id, 128)) return {ok: false, error: "Id Error", id: marker?.id};
+  if (!isNonEmptyString(marker.name, 128)) return {ok: false, error: "Name Error", id: marker?.id};
+  if (!isNonEmptyString(marker.description, 128)) return {ok: false, error: "Description Error", id: marker?.id};
+  if (!isNonEmptyString(marker.icon_id, 128)) return {ok: false, error: "Icon ID Error", id: marker?.id};
+  if (!isNonEmptyString(marker.reg_id, 128)) return {ok: false, error: "Region Error", id: marker?.id};
+  if (!isFiniteNumber(marker.lat) || marker.lat < 0 || marker.lat > 256) return {ok: false, error: "Lat Error", id: marker?.id};
+  if (!isFiniteNumber(marker.lng) || marker.lng < 0 || marker.lng > 256) return {ok: false, error: "Lng Error", id: marker?.id};
 
-  if (marker.under_ground != null && typeof marker.under_ground !== "boolean") return false;
-  if (marker.height != null && (!isFiniteNumber(marker.height) || marker.height < -10000 || marker.height > 10000)) return false;
+  if (marker.under_ground != null && typeof marker.under_ground !== "boolean") return {ok: false, error: "Undeground Error", id: marker?.id};
+  if (marker.height != null && (!isFiniteNumber(marker.height) || marker.height < -10000 || marker.height > 10000)) return {ok: false, error: "Height Error", id: marker?.id};
 
   for (const channel of ["color_r", "color_g", "color_b"]) {
     if (marker[channel] != null) {
-      if (!Number.isInteger(marker[channel]) || marker[channel] < 0 || marker[channel] > 255) return false;
+      if (!Number.isInteger(marker[channel]) || marker[channel] < 0 || marker[channel] > 255) return {ok: false, error: "Color", id: marker?.id};
     }
   }
 
-  return true;
+  return {ok: true};
 }
 
 function parseTokenArray(rawTokens) {
@@ -167,8 +167,9 @@ router.post("/single", async (req, res, next) => {
     };;
 
     const marker = req.body;
-    if (!isValidMarker(marker)) {
-      return res.status(400).json({ error: "Invalid marker payload" });
+    const valid = validateMarker(marker)
+    if (!valid.ok) {
+      return res.status(400).json({ error: valid.error, id: valid.id });
     }
 
     console.log("User Id:", req.session?.user_id);
@@ -200,10 +201,26 @@ router.post("/array", async (req, res, next) => {
     if (markers.length > MAX_MARKERS_BATCH) {
       return res.status(400).json({ error: `markers array too large (max ${MAX_MARKERS_BATCH})` });
     }
-    if (markers.some((m) => !isValidMarker(m))) {
-      return res.status(400).json({ error: "Invalid marker payload in array" });
+    
+    const errors = [];
+
+    for (let i = 0; i < markers.length; i++) {
+      const result = validateMarker(markers[i]);
+
+      if (!result.ok) {
+        errors.push({
+          index: i,
+          ...result
+        });
+      }
     }
 
+    if (errors.length) {
+      return res.status(400).json({
+        error: "Invalid marker payload in array",
+        errors
+      });
+    }
     console.log("User Id:", req.session?.user_id);
     console.log("User Role:", req.session?.role);
     const result = await Markers.upsertMarkersBatch(markers);
